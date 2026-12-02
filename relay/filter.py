@@ -73,44 +73,55 @@ class NostrFilter(BaseModel):
         where = ["deleted=false", "nostrrelay.events.relay_id = :relay_id"]
         values: dict = {"relay_id": relay_id}
 
+        def bind_in(items: list, prefix: str) -> str:
+            # Bind every client-controlled element as a named parameter so the
+            # values travel in `values` and never touch the SQL string. Returns
+            # the placeholder list for an `IN (...)` clause, e.g. ":ids_0, :ids_1".
+            placeholders = []
+            for i, item in enumerate(items):
+                key = f"{prefix}_{i}"
+                values[key] = item
+                placeholders.append(f":{key}")
+            return ", ".join(placeholders)
+
         if len(self.e):
-            e_s = ",".join([f"'{e}'" for e in self.e])
+            e_ph = bind_in(self.e, "e_tag")
             inner_joins.append(
                 "INNER JOIN nostrrelay.event_tags e_tags "
-                "ON nostrrelay.events.id = e_tags.event_id"
+                "ON nostrrelay.events.id = e_tags.event_id "
+                "AND nostrrelay.events.relay_id = e_tags.relay_id"
             )
-            where.append(f" (e_tags.value in ({e_s}) AND e_tags.name = 'e')")
+            where.append(f" (e_tags.value in ({e_ph}) AND e_tags.name = 'e')")
 
         if len(self.p):
-            p_s = ",".join([f"'{p}'" for p in self.p])
+            p_ph = bind_in(self.p, "p_tag")
             inner_joins.append(
                 "INNER JOIN nostrrelay.event_tags p_tags "
-                "ON nostrrelay.events.id = p_tags.event_id"
+                "ON nostrrelay.events.id = p_tags.event_id "
+                "AND nostrrelay.events.relay_id = p_tags.relay_id"
             )
-            where.append(f" p_tags.value in ({p_s}) AND p_tags.name = 'p'")
+            where.append(f" p_tags.value in ({p_ph}) AND p_tags.name = 'p'")
 
         if len(self.d):
-            d_s = ",".join([f"'{d}'" for d in self.d])
+            d_ph = bind_in(self.d, "d_tag")
             d_join = (
                 "INNER JOIN nostrrelay.event_tags d_tags "
-                "ON nostrrelay.events.id = d_tags.event_id"
+                "ON nostrrelay.events.id = d_tags.event_id "
+                "AND nostrrelay.events.relay_id = d_tags.relay_id"
             )
-            d_where = f" d_tags.value in ({d_s}) AND d_tags.name = 'd'"
+            d_where = f" d_tags.value in ({d_ph}) AND d_tags.name = 'd'"
 
             inner_joins.append(d_join)
             where.append(d_where)
 
         if len(self.ids) != 0:
-            ids = ",".join([f"'{_id}'" for _id in self.ids])
-            where.append(f"id IN ({ids})")
+            where.append(f"id IN ({bind_in(self.ids, 'ids')})")
 
         if len(self.authors) != 0:
-            authors = ",".join([f"'{author}'" for author in self.authors])
-            where.append(f"pubkey IN ({authors})")
+            where.append(f"pubkey IN ({bind_in(self.authors, 'authors')})")
 
         if len(self.kinds) != 0:
-            kinds = ",".join([f"'{kind}'" for kind in self.kinds])
-            where.append(f"kind IN ({kinds})")
+            where.append(f"kind IN ({bind_in(self.kinds, 'kinds')})")
 
         if self.since:
             where.append("created_at >= :since")
